@@ -287,6 +287,26 @@ export function registerAllHandlers(): void {
     } catch (err) { return { success: false, error: err instanceof Error ? err.message : String(err) } }
   })
 
+  ipcMain.handle('products:bulkMargin', (_event, arg: { productIds: number[]; marginPercent: number }) => {
+    try {
+      const db = getDatabase()
+      const { productIds, marginPercent } = arg
+      if (!Array.isArray(productIds) || productIds.length === 0) return { success: false, error: 'No products selected' }
+      if (typeof marginPercent !== 'number') return { success: false, error: 'Invalid margin' }
+      const tx = db.transaction(() => {
+        const stmt = db.prepare('UPDATE products SET sale_price = ?, updatedAt = datetime(\'now\', \'localtime\') WHERE id = ?')
+        for (const id of productIds) {
+          const row = db.prepare('SELECT purchase_price FROM products WHERE id = ?').get(id) as { purchase_price: number } | undefined
+          if (!row) continue
+          const newPrice = Math.round(row.purchase_price * (1 + marginPercent / 100))
+          stmt.run(newPrice, id)
+        }
+      })
+      tx()
+      return { success: true, data: { updated: productIds.length } }
+    } catch (err) { return { success: false, error: err instanceof Error ? err.message : String(err) } }
+  })
+
   // ─── Expiry Alerts ─────────────────────────────────────
   handleArg<{ withinDays?: number }, any[]>('products:expiring', (a) => products.getExpiringProducts(a.withinDays ?? 30))
   ipcMain.handle('products:markAlerted', (_event, a: { id: number }) => {

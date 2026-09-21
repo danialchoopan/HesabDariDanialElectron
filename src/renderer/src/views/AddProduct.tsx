@@ -264,13 +264,21 @@ export default function AddProduct() {
 
   /** Build product array from mapped rows */
   const buildMappedProducts = () => {
+    const parseNum = (v: string) => {
+      if (!v) return 0
+      const cleaned = v.replace(/[,\s\u00a0\u200b۰-۹]/g, (ch) => {
+        if (ch >= '۰' && ch <= '۹') return String(ch.charCodeAt(0) - 0x06f0)
+        return ''
+      })
+      return parseFloat(cleaned) || 0
+    }
     return bulkRows.map(row => ({
       title: row[bulkMapping.title] || '',
       barcode: row[bulkMapping.barcode] || '',
       category: row[bulkMapping.category] || bulkCategory || '',
-      purchase_price: parseFloat(row[bulkMapping.purchase_price]) || 0,
-      sale_price: parseFloat(row[bulkMapping.sale_price]) || 0,
-      stock: parseInt(row[bulkMapping.stock]) || 0,
+      purchase_price: parseNum(row[bulkMapping.purchase_price]),
+      sale_price: parseNum(row[bulkMapping.sale_price]),
+      stock: Math.round(parseNum(row[bulkMapping.stock])),
     })).filter(p => p.title)
   }
 

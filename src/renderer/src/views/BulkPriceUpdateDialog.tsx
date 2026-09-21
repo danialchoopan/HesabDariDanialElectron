@@ -3,7 +3,8 @@
  *
  * Supports:
  * - Filter by: all products, category, brand, or manual selection
- * - Action: percentage increase/decrease or fixed amount
+ * - Action: percentage increase/decrease, fixed amount, or profit margin
+ * - Profit margin: New Sale Price = Purchase Price + (Purchase Price × Margin%)
  * - Rounding: ceil, floor, nearest, none with configurable interval
  * - Preview table showing old vs new prices
  * - Apply to sale_price, purchase_price, or both
@@ -29,13 +30,13 @@ export default function BulkPriceUpdateDialog({ open, onClose }: Props) {
   const [filterValue, setFilterValue] = useState('')
   const [categories, setCategories] = useState<string[]>([])
   const [brands, setBrands] = useState<{ id: number; name: string }[]>([])
-  const [action, setAction] = useState<'percent' | 'fixed'>('percent')
+  const [action, setAction] = useState<'percent' | 'fixed' | 'margin'>('percent')
   const [actionValue, setActionValue] = useState(10)
   const [applyTo, setApplyTo] = useState<'sale' | 'purchase' | 'both'>('sale')
   const [roundingMode, setRoundingMode] = useState<RoundingMode>('nearest')
   const [roundingInterval, setRoundingInterval] = useState(1000)
   const [step, setStep] = useState<'config' | 'preview'>('config')
-  const [preview, setPreview] = useState<{ id: number; title: string; oldPrice: number; newPrice: number }[]>([])
+  const [preview, setPreview] = useState<{ id: number; title: string; oldPrice: number; newPrice: number; purchasePrice: number }[]>([])
   const [loading, setLoading] = useState(false)
 
   useEffect(() => {
@@ -72,13 +73,23 @@ export default function BulkPriceUpdateDialog({ open, onClose }: Props) {
   const calculatePreview = () => {
     const filtered = getFilteredProducts()
     const items = filtered.map(p => {
+      if (action === 'margin') {
+        const newSale = roundPrice(p.purchase_price * (1 + actionValue / 100), roundingInterval, roundingMode)
+        return { id: p.id, title: p.title, oldPrice: p.sale_price, newPrice: newSale, purchasePrice: p.purchase_price }
+      }
       let newSale = p.sale_price
       if (applyTo === 'sale' || applyTo === 'both') {
         const base = p.sale_price
         if (action === 'percent') newSale = roundPrice(base * (1 + actionValue / 100), roundingInterval, roundingMode)
         else newSale = roundPrice(base + actionValue, roundingInterval, roundingMode)
       }
-      return { id: p.id, title: p.title, oldPrice: p.sale_price, newPrice: newSale }
+      let newPurchase = p.purchase_price
+      if (applyTo === 'purchase' || applyTo === 'both') {
+        const base = p.purchase_price
+        if (action === 'percent') newPurchase = roundPrice(base * (1 + actionValue / 100), roundingInterval, roundingMode)
+        else newPurchase = roundPrice(base + actionValue, roundingInterval, roundingMode)
+      }
+      return { id: p.id, title: p.title, oldPrice: p.sale_price, newPrice: newSale, purchasePrice: newPurchase }
     })
     setPreview(items)
     setStep('preview')
@@ -86,22 +97,27 @@ export default function BulkPriceUpdateDialog({ open, onClose }: Props) {
 
   const applyChanges = async () => {
     setLoading(true)
-    let success = 0
-    for (const item of preview) {
-      try {
-        const updateData: any = {}
-        if (applyTo === 'sale' || applyTo === 'both') updateData.sale_price = item.newPrice
-        if (applyTo === 'purchase' || applyTo === 'both') {
-          const base = products.find(p => p.id === item.id)?.purchase_price || 0
-          updateData.purchase_price = action === 'percent' ? roundPrice(base * (1 + actionValue / 100), roundingInterval, roundingMode) : roundPrice(base + actionValue, roundingInterval, roundingMode)
+    try {
+      if (action === 'margin') {
+        const ids = preview.map(p => p.id)
+        const r = await window.api.products.bulkMargin(ids, actionValue)
+        if (!r.success) alert(r.error || 'خطا در بروزرسانی')
+      } else {
+        for (const item of preview) {
+          try {
+            const updateData: any = {}
+            if (applyTo === 'sale' || applyTo === 'both') updateData.sale_price = item.newPrice
+            if (applyTo === 'purchase' || applyTo === 'both') {
+              const base = products.find(p => p.id === item.id)?.purchase_price || 0
+              updateData.purchase_price = action === 'percent' ? roundPrice(base * (1 + actionValue / 100), roundingInterval, roundingMode) : roundPrice(base + actionValue, roundingInterval, roundingMode)
+            }
+            await window.api.products.update(item.id, updateData)
+          } catch {}
         }
-        await window.api.products.update(item.id, updateData)
-        success++
-      } catch {}
-    }
-    setLoading(false)
-    alert(`${success} کالا با موفقیت بروزرسانی شد`)
-    onClose()
+      }
+      alert(`${preview.length} کالا با موفقیت بروزرسانی شد`)
+      onClose()
+    } finally { setLoading(false) }
   }
 
   if (!open) return null
@@ -142,30 +158,40 @@ export default function BulkPriceUpdateDialog({ open, onClose }: Props) {
                 <label className="text-xs font-bold block mb-1" style={{ color: tSec }}>نوع تغییر</label>
                 <select value={action} onChange={e => setAction(e.target.value as any)}
                   className="input-field text-sm" style={{ backgroundColor: colors.bg.tertiary, border: `1px solid ${cBorder}`, color: tPri }}>
+                  <option value="margin">حاشیه سود (از قیمت خرید)</option>
                   <option value="percent">درصدی (+ / -)</option>
                   <option value="fixed">مبلغ ثابت (+ / -)</option>
                 </select>
               </div>
               <div>
-                <label className="text-xs font-bold block mb-1" style={{ color: tSec }}>{action === 'percent' ? 'درصد (%)' : 'مبلغ (تومان)'}</label>
+                <label className="text-xs font-bold block mb-1" style={{ color: tSec }}>
+                  {action === 'margin' ? 'حاشیه سود (%)' : action === 'percent' ? 'درصد (%)' : 'مبلغ (تومان)'}
+                </label>
                 <input type="number" value={actionValue} onChange={e => setActionValue(parseFloat(e.target.value) || 0)}
                   className="input-field text-sm" style={{ backgroundColor: colors.bg.tertiary, border: `1px solid ${cBorder}`, color: tPri }} />
+                {action === 'margin' && (
+                  <div className="text-[10px] mt-1" style={{ color: tSec }}>
+                    قیمت جدید = قیمت خرید + (قیمت خرید × {actionValue}%)
+                  </div>
+                )}
               </div>
             </div>
 
-            {/* Apply to */}
-            <div>
-              <label className="text-xs font-bold block mb-1" style={{ color: tSec }}>اعمال روی</label>
-              <div className="flex gap-2">
-                {[{ key: 'sale', label: 'قیمت فروش' }, { key: 'purchase', label: 'قیمت خرید' }, { key: 'both', label: 'هر دو' }].map(opt => (
-                  <button key={opt.key} onClick={() => setApplyTo(opt.key as any)}
-                    className="px-3 py-1.5 rounded-lg text-xs font-bold transition-all"
-                    style={{ background: applyTo === opt.key ? colors.accent.primary : 'transparent', color: applyTo === opt.key ? '#fff' : tSec, border: `1px solid ${applyTo === opt.key ? colors.accent.primary : cBorder}` }}>
-                    {opt.label}
-                  </button>
-                ))}
+            {/* Apply to (hidden for margin mode) */}
+            {action !== 'margin' && (
+              <div>
+                <label className="text-xs font-bold block mb-1" style={{ color: tSec }}>اعمال روی</label>
+                <div className="flex gap-2">
+                  {[{ key: 'sale', label: 'قیمت فروش' }, { key: 'purchase', label: 'قیمت خرید' }, { key: 'both', label: 'هر دو' }].map(opt => (
+                    <button key={opt.key} onClick={() => setApplyTo(opt.key as any)}
+                      className="px-3 py-1.5 rounded-lg text-xs font-bold transition-all"
+                      style={{ background: applyTo === opt.key ? colors.accent.primary : 'transparent', color: applyTo === opt.key ? '#fff' : tSec, border: `1px solid ${applyTo === opt.key ? colors.accent.primary : cBorder}` }}>
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
               </div>
-            </div>
+            )}
 
             {/* Rounding */}
             <div className="grid grid-cols-2 gap-3">
@@ -207,6 +233,7 @@ export default function BulkPriceUpdateDialog({ open, onClose }: Props) {
                 <thead>
                   <tr style={{ backgroundColor: colors.bg.primary }}>
                     <th className="px-3 py-2 text-right" style={{ color: tSec }}>نام</th>
+                    {action === 'margin' && <th className="px-3 py-2 text-right" style={{ color: tSec }}>قیمت خرید</th>}
                     <th className="px-3 py-2 text-right" style={{ color: tSec }}>قیمت فعلی</th>
                     <th className="px-3 py-2 text-right" style={{ color: tSec }}>قیمت جدید</th>
                     <th className="px-3 py-2 text-center" style={{ color: tSec }}>تغییر</th>
@@ -216,9 +243,10 @@ export default function BulkPriceUpdateDialog({ open, onClose }: Props) {
                   {preview.map(item => (
                     <tr key={item.id} style={{ borderTop: `1px solid ${cBorder}` }}>
                       <td className="px-3 py-1.5" style={{ color: tPri }}>{item.title}</td>
+                      {action === 'margin' && <td className="px-3 py-1.5" style={{ color: tSec }}>{item.purchasePrice.toLocaleString('fa-IR')}</td>}
                       <td className="px-3 py-1.5" style={{ color: tSec }}>{item.oldPrice.toLocaleString('fa-IR')}</td>
                       <td className="px-3 py-1.5 font-bold" style={{ color: '#22c55e' }}>{item.newPrice.toLocaleString('fa-IR')}</td>
-                      <td className="px-3 py-1.5 text-center font-bold" style={{ color: item.newPrice > item.oldPrice ? '#22c55e' : '#ef4444' }}>
+                      <td className="px-3 py-1.5 text-center font-bold" style={{ color: item.newPrice > item.oldPrice ? '#22c55e' : item.newPrice < item.oldPrice ? '#ef4444' : tSec }}>
                         {item.newPrice > item.oldPrice ? '↑' : item.newPrice < item.oldPrice ? '↓' : '='}
                       </td>
                     </tr>

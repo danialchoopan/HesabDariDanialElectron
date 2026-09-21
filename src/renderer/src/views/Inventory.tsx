@@ -58,6 +58,7 @@ export default function Inventory({ initialTab, highlightId, onHighlightDone }: 
   const [search, setSearch] = useState('')
   const [filterCategory, setFilterCategory] = useState('all')
   const [filterStock, setFilterStock] = useState('all')
+  const [filterMargin, setFilterMargin] = useState<'all' | 'low' | 'normal'>('all')
   const [selectedProduct, setSelectedProduct] = useState<Product | null>(null)
   const [restockQty, setRestockQty] = useState('')
   const [restockReason, setRestockReason] = useState('')
@@ -97,6 +98,7 @@ export default function Inventory({ initialTab, highlightId, onHighlightDone }: 
 
   const { isDark, colors } = useTheme()
   const abbreviatedPrices = useSettingsStore(s => s.abbreviatedPrices)
+  const lowMarginThreshold = useSettingsStore(s => s.lowMarginThreshold)
   const cardBg = colors.bg.card
   const cardBorder = colors.border.default
   const textPrimary = colors.text.primary
@@ -167,11 +169,15 @@ export default function Inventory({ initialTab, highlightId, onHighlightDone }: 
     loadLowStock()
   }
 
+  const isLowMargin = (p: Product) => p.purchase_price > 0 && ((p.sale_price - p.purchase_price) / p.purchase_price) * 100 < lowMarginThreshold
+
   const filteredProducts = products.filter((p) => {
     if (filterCategory !== 'all' && p.category !== filterCategory) return false
     if (filterStock === 'out' && p.stock > 0) return false
     if (filterStock === 'low' && (p.stock <= 0 || p.stock > p.minStock)) return false
     if (filterStock === 'in' && p.stock <= 0) return false
+    if (filterMargin === 'low' && !isLowMargin(p)) return false
+    if (filterMargin === 'normal' && isLowMargin(p)) return false
     return true
   })
 
@@ -181,8 +187,13 @@ export default function Inventory({ initialTab, highlightId, onHighlightDone }: 
   const totalRetailValue = filteredProducts.reduce((a, p) => a + (p.stock * p.sale_price), 0)
   const totalProfit = totalRetailValue - totalStockValue
   const lowStockCount = filteredProducts.filter(p => p.stock > 0 && p.stock <= p.minStock).length
-  const pagedProducts = filteredProducts.slice(page * pageSize, (page + 1) * pageSize)
-  const { sorted: sortedProducts, sortKey, sortDir, toggleSort } = useSortable(pagedProducts)
+  const lowMarginCount = filteredProducts.filter(p => p.purchase_price > 0 && ((p.sale_price - p.purchase_price) / p.purchase_price) * 100 < lowMarginThreshold).length
+  const productsWithMargin = filteredProducts.map(p => ({
+    ...p,
+    margin: p.purchase_price > 0 ? ((p.sale_price - p.purchase_price) / p.purchase_price) * 100 : 0,
+  }))
+  const { sorted: sortedProducts, sortKey, sortDir, toggleSort } = useSortable(productsWithMargin)
+  const pagedProducts = sortedProducts.slice(page * pageSize, (page + 1) * pageSize)
   const [showPrintDialog, setShowPrintDialog] = useState(false)
   const [showBulkPriceUpdate, setShowBulkPriceUpdate] = useState(false)
   const [showProductsPrintDialog, setShowProductsPrintDialog] = useState(false)
@@ -359,6 +370,16 @@ export default function Inventory({ initialTab, highlightId, onHighlightDone }: 
         <svg viewBox="0 0 24 24" fill="none" stroke="#f59e0b" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="w-6 h-6">
           <path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" />
           <line x1="12" y1="9" x2="12" y2="13" /><line x1="12" y1="17" x2="12.01" y2="17" />
+        </svg>
+      ),
+    },
+    {
+      label: 'حاشیه پایین',
+      value: lowMarginCount,
+      color: '#a855f7',
+      icon: (
+        <svg viewBox="0 0 24 24" fill="none" stroke="#a855f7" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="w-6 h-6">
+          <path d="M12 9v2m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" />
         </svg>
       ),
     },
@@ -619,6 +640,11 @@ export default function Inventory({ initialTab, highlightId, onHighlightDone }: 
             <option value="low">کم\u200cموجودی</option>
             <option value="out">تمام شده</option>
           </select>
+          <select value={filterMargin} onChange={(e) => setFilterMargin(e.target.value as any)} className="input-field w-40 text-sm">
+            <option value="all">همه حاشیه سود</option>
+            <option value="low">⚠ حاشیه پایین</option>
+            <option value="normal">✓ حاشیه نرمال</option>
+          </select>
           <button onClick={() => setShowProductsPrintDialog(true)} className="text-xs px-3 py-2 rounded-lg font-bold flex items-center gap-1" style={{ backgroundColor: isDark ? '#334155' : '#f1f5f9', color: textSecondary, border: `1px solid ${cardBorder}` }}>
             <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><polyline points="6 9 6 2 18 2 18 9" /><path d="M6 18H4a2 2 0 01-2-2v-5a2 2 0 012-2h16a2 2 0 012 2v5a2 2 0 01-2 2h-2" /><rect x="6" y="14" width="12" height="8" /></svg>
             چاپ A4
@@ -668,7 +694,15 @@ export default function Inventory({ initialTab, highlightId, onHighlightDone }: 
                   </th>
                 ))}
                 <th className="text-right px-4 py-2" style={{ color: textSecondary }}>ارزش</th>
-                <th className="text-right px-4 py-2" style={{ color: textSecondary }}>حاشیه سود</th>
+                <th
+                  className="px-4 py-2 cursor-pointer select-none transition-all hover:bg-blue-500/10 text-right"
+                  style={{ color: sortKey === 'margin' ? '#3b82f6' : textSecondary }}
+                  onClick={() => toggleSort('margin')}>
+                  <span className="inline-flex items-center gap-1">
+                    حاشیه سود
+                    <span className="text-[10px] opacity-50">{sortKey === 'margin' ? (sortDir === 'asc' ? '▲' : '▼') : '⇅'}</span>
+                  </span>
+                </th>
                 <th className="px-4 py-2"></th>
               </tr>
             </thead>
@@ -676,8 +710,12 @@ export default function Inventory({ initialTab, highlightId, onHighlightDone }: 
               {sortedProducts.map((p) => {
                 const isZero = p.stock <= 0
                 const isLow = p.stock > 0 && p.stock <= p.minStock
-                const rowBg = isZero ? (isDark ? 'rgba(239,68,68,0.08)' : 'rgba(239,68,68,0.05)') : isLow ? (isDark ? 'rgba(245,158,11,0.08)' : 'rgba(245,158,11,0.05)') : 'transparent'
-                const margin = p.purchase_price > 0 ? (((p.sale_price - p.purchase_price) / p.purchase_price) * 100).toFixed(1) : '0'
+                const lowMargin = p.purchase_price > 0 && p.margin < lowMarginThreshold
+                const rowBg = isZero ? (isDark ? 'rgba(239,68,68,0.08)' : 'rgba(239,68,68,0.05)')
+                  : isLow ? (isDark ? 'rgba(245,158,11,0.08)' : 'rgba(245,158,11,0.05)')
+                  : lowMargin ? (isDark ? 'rgba(168,85,247,0.06)' : 'rgba(168,85,247,0.04)')
+                  : 'transparent'
+                const margin = p.margin.toFixed(1)
                 return (
                 <tr key={p.id} data-highlight-id={`product-${p.id}`} style={{ borderBottom: `1px solid ${cardBorder}`, backgroundColor: rowBg }}>
                   <td className="px-3 py-2" style={{ borderBottom: `1px solid ${cardBorder}`, backgroundColor: rowBg }}>
@@ -706,10 +744,14 @@ export default function Inventory({ initialTab, highlightId, onHighlightDone }: 
                   </td>
                   <td className="px-4 py-2" style={{ color: textPrimary }}>{(p.stock * p.purchase_price).toLocaleString('fa-IR')}</td>
                   <td className="px-4 py-2">
-                    <span className="px-2 py-0.5 rounded-full text-xs font-bold" style={{
-                      backgroundColor: parseFloat(margin) > 20 ? '#dcfce7' : parseFloat(margin) > 10 ? '#fef3c7' : '#fee2e2',
-                      color: parseFloat(margin) > 20 ? '#166534' : parseFloat(margin) > 10 ? '#92400e' : '#991b1b',
-                    }}>%{margin}</span>
+                    <span className="px-2 py-0.5 rounded-full text-xs font-bold inline-flex items-center gap-1" style={{
+                      backgroundColor: lowMargin ? (isDark ? 'rgba(239,68,68,0.15)' : '#fee2e2') : parseFloat(margin) > 20 ? '#dcfce7' : parseFloat(margin) > 10 ? '#fef3c7' : '#fee2e2',
+                      color: lowMargin ? '#ef4444' : parseFloat(margin) > 20 ? '#166534' : parseFloat(margin) > 10 ? '#92400e' : '#991b1b',
+                    }}>
+                      {lowMargin && <svg className="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5"><path d="M12 9v2m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/></svg>}
+                      %{margin}
+                    </span>
+                    {lowMargin && <div className="text-[9px] font-bold mt-0.5" style={{ color: '#ef4444' }}>حاشیه پایین</div>}
                   </td>
                   <td className="px-4 py-2">
                     <div className="flex gap-1" onClick={(e) => e.stopPropagation()}>
@@ -997,7 +1039,7 @@ export default function Inventory({ initialTab, highlightId, onHighlightDone }: 
 
       {tab === 'audit' && (
         <>
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-4">
+        <div className="grid grid-cols-2 lg:grid-cols-5 gap-3 mb-4">
             <div className="rounded-2xl p-4 border" style={{ backgroundColor: cardBg, borderColor: cardBorder }}>
               <div className="flex items-center gap-2 mb-2">
                 <svg viewBox="0 0 24 24" fill="none" stroke="#3b82f6" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="w-5 h-5">

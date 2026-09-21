@@ -108,6 +108,8 @@ const api = {
       ipcRenderer.invoke('products:getImage', { filename }),
     bulkImport: (products: any[]): Promise<IPCResponse<any>> =>
       ipcRenderer.invoke('products:bulkImport', { products }),
+    bulkMargin: (productIds: number[], marginPercent: number): Promise<IPCResponse<{ updated: number }>> =>
+      ipcRenderer.invoke('products:bulkMargin', { productIds, marginPercent }),
   },
 
   sales: {

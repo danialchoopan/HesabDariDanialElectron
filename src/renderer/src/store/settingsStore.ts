@@ -95,6 +95,7 @@ interface SettingsState {
   highContrast: boolean
   showCameraScanner: boolean
   abbreviatedPrices: boolean
+  lowMarginThreshold: number
   navConfig: NavConfigItem[]
   setTheme: (theme: Theme) => void
   setLanguage: (lang: 'fa' | 'en') => void
@@ -104,6 +105,7 @@ interface SettingsState {
   setHighContrast: (hc: boolean) => void
   setShowCameraScanner: (v: boolean) => void
   setAbbreviatedPrices: (v: boolean) => void
+  setLowMarginThreshold: (v: number) => void
   setNavConfig: (config: NavConfigItem[]) => void
   resetNavConfig: () => void
   init: () => Promise<void>
@@ -118,6 +120,7 @@ export const useSettingsStore = create<SettingsState>((set) => ({
   highContrast: false,
   showCameraScanner: true,
   abbreviatedPrices: true,
+  lowMarginThreshold: 5,
   navConfig: [...DEFAULT_NAV_CONFIG],
 
   setTheme: (theme) => {
@@ -171,6 +174,11 @@ export const useSettingsStore = create<SettingsState>((set) => ({
     window.api.settings.set('abbreviatedPrices', String(abbreviatedPrices))
   },
 
+  setLowMarginThreshold: (lowMarginThreshold) => {
+    set({ lowMarginThreshold })
+    window.api.settings.set('lowMarginThreshold', String(lowMarginThreshold))
+  },
+
   setNavConfig: (navConfig) => {
     set({ navConfig })
     window.api.settings.set('navConfig', JSON.stringify(navConfig))
@@ -195,11 +203,12 @@ export const useSettingsStore = create<SettingsState>((set) => ({
       const highContrast = result.data.highContrast === 'true'
       const showCameraScanner = result.data.showCameraScanner !== 'false'
       const abbreviatedPrices = result.data.abbreviatedPrices !== 'false'
+      const lowMarginThreshold = parseFloat(result.data.lowMarginThreshold) || 5
       let navConfig = [...DEFAULT_NAV_CONFIG]
       try {
         if (result.data.navConfig) navConfig = mergeNavConfig(JSON.parse(result.data.navConfig))
       } catch {}
-      set({ theme, language, navTheme, fontSize, fontSizeCustom, highContrast, showCameraScanner, abbreviatedPrices, navConfig })
+      set({ theme, language, navTheme, fontSize, fontSizeCustom, highContrast, showCameraScanner, abbreviatedPrices, lowMarginThreshold, navConfig })
       applyTheme(theme)
       document.documentElement.dir = language === 'fa' ? 'rtl' : 'ltr'
       document.documentElement.lang = language
